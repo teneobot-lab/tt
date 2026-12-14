@@ -1,0 +1,50 @@
+name: Build installer from zip
+
+# Reads the .zip in the repository root, extracts it, and builds the Windows installer.
+# Runs on every push to main, or manually from the Actions tab (Run workflow).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unzip project
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -Path . -Filter *.zip | Select-Object -First 1
+          if (-not $zip) { throw "No .zip file found in the repository root" }
+          Write-Host "Extracting $($zip.Name)"
+          $dest = Join-Path $env:GITHUB_WORKSPACE "_project"
+          Expand-Archive -Path $zip.FullName -DestinationPath $dest -Force
+          # The real project root is the shallowest folder that has both Cargo.toml and scripts\build_setup.ps1
+          $root = Get-ChildItem -Path $dest -Recurse -Filter Cargo.toml |
+            Where-Object { Test-Path (Join-Path $_.DirectoryName "scripts\build_setup.ps1") } |
+            Sort-Object { $_.FullName.Length } |
+            Select-Object -First 1
+          if (-not $root) { throw "Could not find the project root (Cargo.toml + scripts\build_setup.ps1) inside the zip" }
+          Write-Host "Project root: $($root.DirectoryName)"
+          "PROJECT_DIR=$($root.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build single-file Windows installer
+        shell: pwsh
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          .\scripts\build_setup.ps1
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: TikTok-LIVE-Studio-Lite-Setup
+          path: ${{ env.PROJECT_DIR }}/target/release/TikTok-LIVE-Studio-Lite-Setup.exe
+          if-no-files-found: error
